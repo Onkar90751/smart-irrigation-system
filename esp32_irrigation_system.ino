@@ -599,8 +599,12 @@ void setup() {
   connectWiFiInitial();
 
   // Collect auth headers explicitly for WebServer/ESP8266WebServer
+#if defined(ESP32)
   const char* headerKeys[] = {"Authorization", "X-API-Key"};
   server.collectHeaders(headerKeys, 2);
+#elif defined(ESP8266)
+  server.collectHeaders("X-API-Key");
+#endif
 
   server.on("/status", HTTP_GET, handleStatus);
   server.on("/control", HTTP_GET, handleControl);
