@@ -1,1217 +1,1061 @@
 import 'package:firebase_core/firebase_core.dart';
-import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/material.dart';
-import 'dart:async';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:fl_chart/fl_chart.dart';
+import 'package:intl/intl.dart';
 
-import 'firebase_options.dart';
+import 'config/app_config.dart';
+import 'controllers/dashboard_controller.dart';
+import 'models/irrigation_models.dart';
+import 'ui/widgets/irrigation_charts.dart';
+import 'ui/widgets/settings_sheet.dart';
 
-void main() async {
+const Color _primaryColor = Color(0xFF2E7D32);
+
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await Firebase.initializeApp(
-    options: DefaultFirebaseOptions.currentPlatform,
-  );
-  runApp(const IrrigationApp());
+
+  bool firebaseAvailable = false;
+  try {
+    final options = AppConfig.firebaseOptionsFromEnv();
+    if (options != null) {
+      await Firebase.initializeApp(options: options);
+      firebaseAvailable = true;
+    } else {
+      debugPrint(
+        '[Firebase] Not configured via --dart-define. Starting in Demo/ESP LAN mode.',
+      );
+    }
+  } catch (e) {
+    debugPrint('[Firebase] Initialization skipped: $e');
+  }
+
+  final controller = DashboardController(firebaseAvailable: firebaseAvailable);
+  await controller.initialize();
+
+  runApp(IrrigationApp(controller: controller));
 }
 
-// Color Scheme
-const Color _primaryColor = Color(0xFF4CAF50); // Green
-const Color _textSecondary = Color(0xFF757575); // Gray for secondary text
-
 class IrrigationApp extends StatefulWidget {
-  const IrrigationApp({super.key});
+  final DashboardController controller;
+  final bool useGoogleFonts;
+
+  const IrrigationApp({
+    super.key,
+    required this.controller,
+    this.useGoogleFonts = true,
+  });
 
   @override
   State<IrrigationApp> createState() => _IrrigationAppState();
 }
 
 class _IrrigationAppState extends State<IrrigationApp> {
-  bool _isDarkMode = false;
-
-  void _toggleTheme() {
-    setState(() {
-      _isDarkMode = !_isDarkMode;
-    });
-  }
-
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Irrigation Dashboard',
-      theme: ThemeData(
-        brightness: Brightness.light,
-        primarySwatch: Colors.green,
-        visualDensity: VisualDensity.adaptivePlatformDensity,
-        textTheme: GoogleFonts.poppinsTextTheme(),
-        scaffoldBackgroundColor: Colors.white,
-      ),
-      darkTheme: ThemeData(
-        brightness: Brightness.dark,
-        primarySwatch: Colors.green,
-        visualDensity: VisualDensity.adaptivePlatformDensity,
-        textTheme: GoogleFonts.poppinsTextTheme(ThemeData.dark().textTheme),
-        scaffoldBackgroundColor: const Color(0xFF121212),
-        cardColor: const Color(0xFF1E1E1E),
-      ),
-      themeMode: _isDarkMode ? ThemeMode.dark : ThemeMode.light,
-      home: IrrigationDashboard(
-          onToggleTheme: _toggleTheme, isDarkMode: _isDarkMode),
-      debugShowCheckedModeBanner: false,
+    return ListenableBuilder(
+      listenable: widget.controller,
+      builder: (context, _) {
+        final lightBase = ThemeData(
+          useMaterial3: true,
+          colorScheme: ColorScheme.fromSeed(
+            seedColor: _primaryColor,
+            brightness: Brightness.light,
+          ),
+          scaffoldBackgroundColor: const Color(0xFFF6F8F6),
+        );
+        final darkBase = ThemeData(
+          useMaterial3: true,
+          colorScheme: ColorScheme.fromSeed(
+            seedColor: _primaryColor,
+            brightness: Brightness.dark,
+          ),
+          scaffoldBackgroundColor: const Color(0xFF101411),
+        );
+
+        return MaterialApp(
+          title: 'Smart Irrigation System',
+          debugShowCheckedModeBanner: false,
+          theme: widget.useGoogleFonts
+              ? lightBase.copyWith(
+                  textTheme: GoogleFonts.poppinsTextTheme(lightBase.textTheme),
+                )
+              : lightBase,
+          darkTheme: widget.useGoogleFonts
+              ? darkBase.copyWith(
+                  textTheme: GoogleFonts.poppinsTextTheme(darkBase.textTheme),
+                )
+              : darkBase,
+          themeMode:
+              widget.controller.isDarkMode ? ThemeMode.dark : ThemeMode.light,
+          home: IrrigationDashboard(controller: widget.controller),
+        );
+      },
     );
   }
 }
 
-class IrrigationDashboard extends StatefulWidget {
-  final VoidCallback onToggleTheme;
-  final bool isDarkMode;
+class IrrigationDashboard extends StatelessWidget {
+  final DashboardController controller;
 
-  const IrrigationDashboard({
-    super.key,
-    required this.onToggleTheme,
-    required this.isDarkMode,
-  });
-
-  @override
-  State<IrrigationDashboard> createState() => _IrrigationDashboardState();
-}
-
-class _IrrigationDashboardState extends State<IrrigationDashboard> {
-  final DatabaseReference _databaseRef = FirebaseDatabase.instanceFor(
-          app: Firebase.app(),
-          databaseURL: 'https://idp-b21-default-rtdb.firebaseio.com/')
-      .ref('idp-b21');
-  Timer? _pumpTimer;
-  Timer? _runtimeUpdateTimer;
-  final ValueNotifier<List<String>> _debugLogs = ValueNotifier([]);
-  final ValueNotifier<List<FlSpot>> _soilMoistureData = ValueNotifier([]);
-  final ValueNotifier<List<FlSpot>> _pumpStatusData = ValueNotifier([]);
-  final ValueNotifier<List<FlSpot>> _energyConsumptionData = ValueNotifier([]);
-  final ValueNotifier<List<FlSpot>> _costData = ValueNotifier([]);
-  DateTime? _startTime;
-  int? _lastSoilPercent;
-
-
-
-
-  
-  int? _lastSoilRaw;
-  String? _lastPumpStatus;
-  final ValueNotifier<int> _currentMoisture = ValueNotifier(0);
-  final ValueNotifier<bool> _isPumpOn = ValueNotifier(false);
-  final ValueNotifier<double> _totalPumpOnTimeSeconds = ValueNotifier(0);
-  DateTime? _pumpOnStartTime;
-  final ValueNotifier<bool> _isDeviceLive = ValueNotifier(false);
-  DateTime? _lastDataReceivedTime;
-  Map<String, dynamic>? _lastReceivedData;
-
-  // Configurable values
-  final double _pumpWattage = 750.0; // Watts (0.75 kW)
-  final double _electricityRatePerKWh = 7.5; // Rupees per kWh
-
-  // Auto-irrigation settings
-  final ValueNotifier<bool> _autoIrrigationEnabled = ValueNotifier(true);
-  final int _soilMoistureThreshold = 30; // Turn pump ON if moisture below 30%
-  final int _soilMoistureSafeLevel = 60; // Turn pump OFF if moisture above 60%
-
-  @override
-  void initState() {
-    super.initState();
-    _startTime = DateTime.now();
-    _log('--- IrrigationDashboard State Initialized ---');
-    _log('Database Reference Path: ${_databaseRef.path}');
-
-    // Listen to auto-irrigation toggle changes
-    _autoIrrigationEnabled.addListener(() {
-      if (!_autoIrrigationEnabled.value) {
-        // When auto mode is disabled, force pump OFF
-        _log('Auto-Irrigation: Manual override - forcing pump OFF');
-        _databaseRef.update({'pump': 'OFF'});
-      } else {
-        // When auto mode is re-enabled, log it
-        _log('Auto-Irrigation: Auto mode re-enabled');
-      }
-    });
-
-    // Start a timer to check device connectivity (runs every 15 seconds to reduce overhead)
-    Timer.periodic(const Duration(seconds: 15), (timer) {
-      if (!mounted) {
-        timer.cancel();
-        return;
-      }
-
-      // If no data received in last 10 seconds, mark device as offline
-      if (_lastDataReceivedTime != null) {
-        final timeSinceLastData =
-            DateTime.now().difference(_lastDataReceivedTime!);
-        if (timeSinceLastData.inSeconds > 10 && _isDeviceLive.value) {
-          _isDeviceLive.value = false;
-        }
-      }
-    });
-  }
-
-  Future<void> _setPumpStatus(bool isOn) async {
-    // Cancel any existing timer
-    _pumpTimer?.cancel();
-
-    final newStatus = isOn ? 'ON' : 'OFF';
-    _log('Setting pump status to: $newStatus');
-
-    try {
-      await _databaseRef.child('pump').set(newStatus);
-      _log('Pump status updated successfully in Firebase.');
-
-      // If turning the pump ON, start a timer to turn it off automatically
-      if (isOn) {
-        _log('Starting auto-off timer for 10 seconds.');
-        _pumpTimer = Timer(const Duration(seconds: 10), () {
-          _log('Auto-off timer fired. Turning pump OFF.');
-          // Check if the widget is still in the tree before calling setState
-          if (mounted) {
-            _setPumpStatus(false);
-          }
-        });
-      }
-    } catch (e) {
-      _log('Error setting pump status: $e');
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Error controlling pump: $e')),
-      );
-    }
-  }
+  const IrrigationDashboard({super.key, required this.controller});
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        leadingWidth: 100,
-        leading: ValueListenableBuilder<bool>(
-          valueListenable: _isDeviceLive,
-          builder: (context, isLive, child) {
-            return isLive
-                ? Padding(
-                    padding: const EdgeInsets.only(left: 8.0),
+    return ListenableBuilder(
+      listenable: controller,
+      builder: (context, _) {
+        final reading = controller.latestReading;
+        final alerts = controller.activeAlerts;
+
+        return Scaffold(
+          appBar: AppBar(
+            title: const Text('Smart Irrigation'),
+            centerTitle: false,
+            actions: [
+              _SourceModeBadge(
+                mode: controller.sourceMode,
+                connectionState: controller.connectionState,
+              ),
+              IconButton(
+                icon: const Icon(Icons.refresh),
+                tooltip: 'Reconnect / Refresh',
+                onPressed: controller.reconnect,
+              ),
+              IconButton(
+                icon: const Icon(Icons.tune),
+                tooltip: 'System Configuration',
+                onPressed: () => showDialog<void>(
+                  context: context,
+                  builder: (_) => SettingsDialog(controller: controller),
+                ),
+              ),
+              IconButton(
+                icon: Icon(
+                  controller.isDarkMode ? Icons.light_mode : Icons.dark_mode,
+                ),
+                tooltip: controller.isDarkMode
+                    ? 'Switch to Light Mode'
+                    : 'Switch to Dark Mode',
+                onPressed: controller.toggleTheme,
+              ),
+            ],
+          ),
+          body: controller.isLoading
+              ? const Center(child: CircularProgressIndicator())
+              : RefreshIndicator(
+                  onRefresh: controller.reconnect,
+                  child: SingleChildScrollView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: const EdgeInsets.all(16),
                     child: Center(
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 8, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: Colors.green.withOpacity(0.2),
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: Colors.green, width: 1),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 1200),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            Container(
-                              width: 6,
-                              height: 6,
-                              decoration: const BoxDecoration(
-                                color: Colors.green,
-                                shape: BoxShape.circle,
+                            if (controller.isDemoMode)
+                              _DemoModeBanner(controller: controller),
+                            if (controller.isDemoMode)
+                              const SizedBox(height: 12),
+                            _ConnectionHealthBar(controller: controller),
+                            if (alerts.isNotEmpty) ...[
+                              const SizedBox(height: 12),
+                              _AlertsPanel(
+                                alerts: alerts,
+                                onClearLockout:
+                                    (reading?.safetyLockout ?? false)
+                                        ? controller.clearSafetyLockout
+                                        : null,
                               ),
-                            ),
-                            const SizedBox(width: 5),
-                            const Text(
-                              'ESP8266',
-                              style: TextStyle(
-                                  fontSize: 9,
-                                  fontWeight: FontWeight.bold,
-                                  color: Colors.green),
-                            ),
+                            ],
+                            const SizedBox(height: 16),
+                            if (reading == null)
+                              _EmptyStateCard(controller: controller)
+                            else ...[
+                              _ResponsiveSensorGrid(
+                                controller: controller,
+                                reading: reading,
+                              ),
+                              const SizedBox(height: 16),
+                              _AutoIrrigationCard(controller: controller),
+                              const SizedBox(height: 16),
+                              _SchedulesCard(controller: controller),
+                              const SizedBox(height: 16),
+                              _ResponsiveChartsSection(controller: controller),
+                              const SizedBox(height: 16),
+                              _ElectricityCard(controller: controller),
+                            ],
+                            const SizedBox(height: 16),
+                            _DebugLogsCard(logs: controller.debugLogs),
                           ],
                         ),
                       ),
                     ),
-                  )
-                : const SizedBox.shrink();
-          },
-        ),
-        title: const Text('Soil Monitoring'),
-        centerTitle: true,
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-        titleTextStyle: Theme.of(context).textTheme.titleLarge?.copyWith(
-              color: Theme.of(context).brightness == Brightness.dark
-                  ? Colors.white
-                  : Colors.black,
-              fontWeight: FontWeight.bold,
-            ),
-        actions: [
-          IconButton(
-            icon: Icon(
-              widget.isDarkMode ? Icons.light_mode : Icons.dark_mode,
-              color: Theme.of(context).brightness == Brightness.dark
-                  ? Colors.white
-                  : Colors.black,
-            ),
-            onPressed: widget.onToggleTheme,
-            tooltip: widget.isDarkMode
-                ? 'Switch to Light Mode'
-                : 'Switch to Dark Mode',
-          ),
-        ],
-      ),
-      body: StreamBuilder<DatabaseEvent>(
-        // Reduce rebuild frequency
-        key: const ValueKey('firebase_stream'),
-        // Continuously listens to Firebase - never stops
-        // This stream is always active, monitoring for ESP8266 data
-        stream: _databaseRef.onValue,
-        builder: (context, snapshot) {
-          // Handle loading state
-          if (snapshot.connectionState == ConnectionState.waiting) {
-            return const Center(child: CircularProgressIndicator());
-          }
-
-          // Handle errors
-          if (snapshot.hasError) {
-            return Center(child: Text('Error: ${snapshot.error}'));
-          }
-
-          // Check if we have data
-          if (!snapshot.hasData || snapshot.data!.snapshot.value == null) {
-            return const Center(child: Text('No data available from device.'));
-          }
-
-          // Try to parse the data
-          try {
-            final data = snapshot.data!.snapshot.value;
-
-            if (data == null) {
-              return const Center(
-                  child: Text('No data available from device.'));
-            }
-
-            final dataMap = Map<String, dynamic>.from(data as Map);
-
-            // Check if we have valid sensor data (not just empty/default values)
-            final int soilPercent = dataMap['soil_percent'] as int? ?? 0;
-            final int soilRaw = dataMap['soil_raw'] as int? ?? 0;
-            final String pumpStatus = dataMap['pump'] as String? ?? 'OFF';
-            final String? ipAddress = dataMap['ip'] as String?;
-
-            // Check if this is new data (not cached)
-            bool isNewData = false;
-
-            if (_lastReceivedData != null) {
-              // Compare with last received data to see if anything changed
-              final lastSoil = _lastReceivedData!['soil_raw'] as int? ?? -1;
-              final lastPercent =
-                  _lastReceivedData!['soil_percent'] as int? ?? -1;
-              final lastPump = _lastReceivedData!['pump'] as String? ?? '';
-
-              // Data is new if ANY value changed
-              isNewData = (soilRaw != lastSoil) ||
-                  (soilPercent != lastPercent) ||
-                  (pumpStatus != lastPump);
-            } else {
-              // First time receiving data - always consider it new
-              isNewData = true;
-            }
-
-            // Store current data for next comparison
-            _lastReceivedData = Map<String, dynamic>.from(dataMap);
-
-            // Device is live if we have ANY data (even if all zeros on first connect)
-            // OR if data is actively changing
-            final bool hasValidData = isNewData ||
-                (soilRaw > 0) ||
-                (ipAddress != null && ipAddress.isNotEmpty);
-
-            // Update device status only if it changed
-            if (hasValidData && !_isDeviceLive.value) {
-              _lastDataReceivedTime = DateTime.now();
-              _isDeviceLive.value = true;
-              debugPrint('[ESP8266] Device connected');
-            } else if (!hasValidData && _isDeviceLive.value) {
-              _isDeviceLive.value = false;
-              debugPrint('[ESP8266] Device disconnected');
-            }
-
-            if (hasValidData) {
-              // Update last data received time
-              if (isNewData) {
-                _lastDataReceivedTime = DateTime.now();
-              }
-
-              // Calculate pump status early for auto-irrigation
-              final bool isPumpOn = pumpStatus == 'on' || pumpStatus == 'ON';
-
-              // Only handle data if it changed
-              if (isNewData) {
-                _handleData(dataMap);
-
-                // Auto-irrigation logic
-                if (_autoIrrigationEnabled.value && _isDeviceLive.value) {
-                  _checkAndControlPump(soilPercent, isPumpOn);
-                }
-              }
-            } else {
-              // No valid data, show offline screen
-              return const Center(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(Icons.cloud_off, size: 64, color: Colors.grey),
-                    SizedBox(height: 16),
-                    Text(
-                      'ESP8266 Not Connected',
-                      style:
-                          TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
-                    ),
-                    SizedBox(height: 8),
-                    Text(
-                      'Waiting for device to come online...',
-                      style: TextStyle(color: Colors.grey),
-                    ),
-                  ],
-                ),
-              );
-            }
-
-            final bool isPumpOn = pumpStatus == 'on' || pumpStatus == 'ON';
-
-            return SingleChildScrollView(
-              padding: const EdgeInsets.all(16.0),
-              child: Column(
-                children: [
-                  _buildInfoAndControlsGrid(soilPercent, soilRaw, isPumpOn),
-                  const SizedBox(height: 16),
-                  _buildAutoIrrigationToggle(),
-                  const SizedBox(height: 16),
-                  _buildChartCard(),
-                  const SizedBox(height: 16),
-                  _buildPumpStatusChart(),
-                  const SizedBox(height: 16),
-                  _buildElectricityConsumptionCard(),
-                  const SizedBox(height: 16),
-                  _buildEnergyConsumptionGraph(),
-                  const SizedBox(height: 16),
-                  _buildDebugLogCard(),
-                ],
-              ),
-            );
-          } catch (e) {
-            return Center(child: Text('Error parsing data: $e'));
-          }
-        },
-      ),
-    );
-  }
-
-  @override
-  void dispose() {
-    _pumpTimer?.cancel();
-    _runtimeUpdateTimer?.cancel();
-    _debugLogs.dispose();
-    _currentMoisture.dispose();
-    _isPumpOn.dispose();
-    _isDeviceLive.dispose();
-    _autoIrrigationEnabled.dispose();
-    _soilMoistureData.dispose();
-    _pumpStatusData.dispose();
-    _energyConsumptionData.dispose();
-    _costData.dispose();
-    _totalPumpOnTimeSeconds.dispose();
-    super.dispose();
-  }
-
-  Widget _buildAutoIrrigationToggle() {
-    return Card(
-      elevation: 4,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      child: Padding(
-        padding: const EdgeInsets.all(16.0),
-        child: ValueListenableBuilder<bool>(
-          valueListenable: _autoIrrigationEnabled,
-          builder: (context, isAutoEnabled, child) {
-            return Row(
-              children: [
-                Icon(
-                  isAutoEnabled ? Icons.autorenew : Icons.pan_tool,
-                  color: isAutoEnabled ? Colors.green : Colors.orange,
-                  size: 28,
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        isAutoEnabled
-                            ? 'Auto-Irrigation Mode'
-                            : 'Manual Override',
-                        style: const TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        isAutoEnabled
-                            ? 'System automatically controls pump based on soil moisture'
-                            : 'Pump is forced OFF. Toggle ON to resume auto mode',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: Colors.grey[600],
-                        ),
-                      ),
-                    ],
                   ),
                 ),
-                const SizedBox(width: 12),
-                Switch.adaptive(
-                  value: isAutoEnabled,
-                  onChanged: (value) {
-                    _autoIrrigationEnabled.value = value;
-                  },
-                  activeColor: Colors.green,
-                  inactiveThumbColor: Colors.orange,
-                ),
-              ],
-            );
-          },
+        );
+      },
+    );
+  }
+}
+
+class _SourceModeBadge extends StatelessWidget {
+  final DataSourceMode mode;
+  final DeviceConnectionState connectionState;
+
+  const _SourceModeBadge({
+    required this.mode,
+    required this.connectionState,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final (label, color) = switch (mode) {
+      DataSourceMode.demo => ('DEMO', Colors.deepPurple),
+      DataSourceMode.espDirect => ('ESP LAN', Colors.teal),
+      DataSourceMode.firebase => ('FIREBASE', Colors.amber.shade800),
+    };
+    final dotColor = switch (connectionState) {
+      DeviceConnectionState.online => Colors.green,
+      DeviceConnectionState.connecting => Colors.orange,
+      DeviceConnectionState.offline => Colors.grey,
+      DeviceConnectionState.error => Colors.red,
+    };
+
+    return Semantics(
+      label: 'Data source $label, connection ${connectionState.name}',
+      child: Container(
+        margin: const EdgeInsets.symmetric(vertical: 12, horizontal: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.14),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: color.withValues(alpha: 0.5)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(
+                color: dotColor,
+                shape: BoxShape.circle,
+              ),
+            ),
+            const SizedBox(width: 6),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.bold,
+                color: color,
+              ),
+            ),
+          ],
         ),
       ),
     );
   }
+}
 
-  Widget _buildSensorGrid(int soilPercent, int soilRaw, String pumpStatus) {
+class _DemoModeBanner extends StatelessWidget {
+  final DashboardController controller;
+
+  const _DemoModeBanner({required this.controller});
+
+  @override
+  Widget build(BuildContext context) {
+    final demo = controller.demoBackend;
+    return Card(
+      color: Colors.deepPurple.withValues(alpha: 0.1),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: Colors.deepPurple.withValues(alpha: 0.4)),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Row(
+              children: [
+                Icon(Icons.science, color: Colors.deepPurple),
+                SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'DEMONSTRATION MODE — Simulated Sensors & Virtual Pump',
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      color: Colors.deepPurple,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            const Text(
+              'Values shown below are simulated locally and completely isolated from physical ESP32 hardware and Firebase.',
+              style: TextStyle(fontSize: 12),
+            ),
+            if (demo != null) ...[
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  ActionChip(
+                    avatar: const Icon(Icons.water_drop_outlined, size: 16),
+                    label: const Text('Simulate Dry Soil (18%)'),
+                    onPressed: () =>
+                        demo.setSimulatedConditions(soilPercent: 18),
+                  ),
+                  FilterChip(
+                    label: const Text('Low Water Fault'),
+                    selected: demo.simulateLowWater,
+                    onSelected: (v) => demo.setSimulatedConditions(lowWater: v),
+                  ),
+                  FilterChip(
+                    label: const Text('Soil Sensor Fault'),
+                    selected: demo.simulateSoilFault,
+                    onSelected: (v) =>
+                        demo.setSimulatedConditions(soilFault: v),
+                  ),
+                  FilterChip(
+                    label: const Text('Simulate Offline'),
+                    selected: demo.simulateOffline,
+                    onSelected: (v) => demo.setSimulatedConditions(offline: v),
+                  ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ConnectionHealthBar extends StatelessWidget {
+  final DashboardController controller;
+
+  const _ConnectionHealthBar({required this.controller});
+
+  @override
+  Widget build(BuildContext context) {
+    final reading = controller.latestReading;
+    final state = controller.connectionState;
+    final formattedTime = reading != null
+        ? DateFormat('HH:mm:ss').format(reading.timestamp)
+        : 'Never';
+
+    final (statusText, statusColor, statusIcon) = switch (state) {
+      DeviceConnectionState.online => (
+          reading?.isCached == true ? 'Cached (Stale)' : 'Online',
+          Colors.green,
+          Icons.check_circle_outline,
+        ),
+      DeviceConnectionState.connecting => (
+          'Connecting...',
+          Colors.orange,
+          Icons.sync,
+        ),
+      DeviceConnectionState.offline => (
+          'Offline (Showing Cached Data)',
+          Colors.grey,
+          Icons.cloud_off,
+        ),
+      DeviceConnectionState.error => (
+          'Connection Error',
+          Colors.red,
+          Icons.error_outline,
+        ),
+    };
+
+    return Card(
+      elevation: 1,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        child: Wrap(
+          spacing: 16,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          alignment: WrapAlignment.spaceBetween,
+          children: [
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(statusIcon, color: statusColor, size: 20),
+                const SizedBox(width: 8),
+                Text(
+                  statusText,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    color: statusColor,
+                  ),
+                ),
+              ],
+            ),
+            if (reading != null)
+              Text(
+                'Board: ${reading.boardName}  •  IP: ${reading.ipAddress ?? 'N/A'}  •  Last update: $formattedTime',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _AlertsPanel extends StatelessWidget {
+  final List<IrrigationAlert> alerts;
+  final VoidCallback? onClearLockout;
+
+  const _AlertsPanel({required this.alerts, this.onClearLockout});
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: alerts.map((alert) {
+        final color = switch (alert.severity) {
+          AlertSeverity.critical => Colors.red,
+          AlertSeverity.warning => Colors.orange.shade800,
+          AlertSeverity.info => Colors.blue,
+        };
+        final icon = switch (alert.severity) {
+          AlertSeverity.critical => Icons.gpp_maybe,
+          AlertSeverity.warning => Icons.warning_amber_rounded,
+          AlertSeverity.info => Icons.info_outline,
+        };
+        return Card(
+          color: color.withValues(alpha: 0.1),
+          margin: const EdgeInsets.only(bottom: 8),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+            side: BorderSide(color: color.withValues(alpha: 0.45)),
+          ),
+          child: ListTile(
+            leading: Icon(icon, color: color),
+            title: Text(
+              alert.title,
+              style: TextStyle(fontWeight: FontWeight.bold, color: color),
+            ),
+            subtitle: Text(alert.message),
+            trailing: alert.code == 'safety_lockout' && onClearLockout != null
+                ? FilledButton.tonal(
+                    onPressed: onClearLockout,
+                    child: const Text('Clear Lockout'),
+                  )
+                : null,
+          ),
+        );
+      }).toList(),
+    );
+  }
+}
+
+class _EmptyStateCard extends StatelessWidget {
+  final DashboardController controller;
+
+  const _EmptyStateCard({required this.controller});
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(32),
+        child: Column(
+          children: [
+            const Icon(Icons.sensors_off, size: 56, color: Colors.grey),
+            const SizedBox(height: 12),
+            const Text(
+              'No Sensor Readings Yet',
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Connect your ESP32/ESP8266 device or switch to Demonstration Mode in Settings to explore the dashboard.',
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 16),
+            Wrap(
+              spacing: 12,
+              children: [
+                FilledButton.icon(
+                  onPressed: () =>
+                      controller.switchSourceMode(DataSourceMode.demo),
+                  icon: const Icon(Icons.science),
+                  label: const Text('Launch Demo Mode'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: controller.reconnect,
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('Retry Connection'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ResponsiveSensorGrid extends StatelessWidget {
+  final DashboardController controller;
+  final SensorReading reading;
+
+  const _ResponsiveSensorGrid({
+    required this.controller,
+    required this.reading,
+  });
+
+  @override
+  Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final isDesktop = constraints.maxWidth > 600;
+        final width = constraints.maxWidth;
+        final cols = width >= 960 ? 4 : (width >= 600 ? 2 : 1);
+        final ratio = width >= 960 ? 1.35 : (width >= 600 ? 1.65 : 2.1);
+
         return GridView.count(
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
-          crossAxisCount: isDesktop ? 3 : 2,
-          childAspectRatio: isDesktop ? 1.8 : 1.3,
+          crossAxisCount: cols,
           crossAxisSpacing: 12,
           mainAxisSpacing: 12,
+          childAspectRatio: ratio,
           children: [
-            _buildSensorCard(
-              'Soil Moisture',
-              '$soilPercent%',
-              'Calibrated moisture level',
-              Icons.water_drop,
-              Colors.blue,
-              progress: soilPercent / 100.0,
+            _MetricCard(
+              title: 'Soil Moisture',
+              value: reading.soilValid ? '${reading.soilPercent}%' : 'FAULT',
+              subtitle:
+                  'Raw ADC: ${reading.soilRaw} • ${reading.isSimulated ? "Simulated" : (reading.isCached ? "Cached" : "Live")}',
+              icon: Icons.water_drop,
+              color: reading.soilValid ? Colors.blue : Colors.red,
+              progress: reading.soilValid ? reading.soilPercent / 100.0 : 0.0,
             ),
-            _buildSensorCard(
-              'Raw Soil Reading',
-              '$soilRaw',
-              'Raw sensor value',
-              Icons.analytics,
-              Colors.purple,
+            _MetricCard(
+              title: 'Temperature',
+              value: reading.dhtValid && reading.temperatureC != null
+                  ? '${reading.temperatureC!.toStringAsFixed(1)} °C'
+                  : 'N/A',
+              subtitle: reading.dhtValid
+                  ? 'DHT ambient temperature'
+                  : 'DHT sensor unavailable',
+              icon: Icons.thermostat,
+              color: Colors.deepOrange,
             ),
-            _buildSensorCard(
-              'Pump Status',
-              pumpStatus,
-              'Water pump state',
-              Icons.power_settings_new,
-              pumpStatus == 'ON' ? _primaryColor : _textSecondary,
+            _MetricCard(
+              title: 'Air Humidity',
+              value: reading.dhtValid && reading.humidityPercent != null
+                  ? '${reading.humidityPercent!.toStringAsFixed(1)}%'
+                  : 'N/A',
+              subtitle: reading.waterLevelSensorEnabled
+                  ? (reading.waterLow ? 'Tank: LOW WATER' : 'Tank: OK')
+                  : 'Water level switch not installed',
+              icon: Icons.air,
+              color: Colors.teal,
+              progress: reading.dhtValid && reading.humidityPercent != null
+                  ? reading.humidityPercent! / 100.0
+                  : null,
+            ),
+            _PumpControlCard(
+              controller: controller,
+              reading: reading,
             ),
           ],
         );
       },
     );
   }
+}
 
-  Widget _buildSensorCard(
-    String title,
-    String value,
-    String subtitle,
-    IconData icon,
-    Color color, {
-    double? progress,
-  }) {
-    return Card(
-      elevation: 4,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      child: Padding(
-        padding: const EdgeInsets.all(16.0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisAlignment: MainAxisAlignment.spaceAround,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Flexible(
-                    child: Text(title,
-                        style: const TextStyle(
-                            fontSize: 16, fontWeight: FontWeight.bold),
-                        overflow: TextOverflow.ellipsis)),
-                Icon(icon, color: color),
-              ],
-            ),
-            Text(value,
+class _MetricCard extends StatelessWidget {
+  final String title;
+  final String value;
+  final String subtitle;
+  final IconData icon;
+  final Color color;
+  final double? progress;
+
+  const _MetricCard({
+    required this.title,
+    required this.value,
+    required this.subtitle,
+    required this.icon,
+    required this.color,
+    this.progress,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      label: '$title $value, $subtitle',
+      child: Card(
+        elevation: 2,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Flexible(
+                    child: Text(
+                      title,
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                      ),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  Icon(icon, color: color),
+                ],
+              ),
+              Text(
+                value,
                 style:
-                    const TextStyle(fontSize: 24, fontWeight: FontWeight.bold)),
-            Text(subtitle,
-                style: const TextStyle(color: Colors.grey, fontSize: 12)),
-            if (progress != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 8.0),
-                child: LinearProgressIndicator(
-                  value: progress.clamp(0.0, 1.0),
-                  backgroundColor: Colors.grey[200],
+                    const TextStyle(fontSize: 26, fontWeight: FontWeight.bold),
+              ),
+              if (progress != null)
+                LinearProgressIndicator(
+                  value: progress!.clamp(0.0, 1.0),
+                  backgroundColor: Colors.grey.withValues(alpha: 0.2),
                   valueColor: AlwaysStoppedAnimation<Color>(color),
                 ),
+              Text(
+                subtitle,
+                style: Theme.of(context).textTheme.bodySmall,
+                overflow: TextOverflow.ellipsis,
               ),
-          ],
+            ],
+          ),
         ),
       ),
     );
   }
+}
 
-  Widget _buildInfoAndControlsGrid(
-      int soilPercent, int soilRaw, bool isPumpOn) {
-    return GridView.count(
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      crossAxisCount: 3,
-      crossAxisSpacing: 16,
-      mainAxisSpacing: 16,
-      childAspectRatio: 1.2,
-      children: [
-        _buildSensorCard('Soil Moisture', '$soilPercent%', 'Calibrated',
-            Icons.water_drop, Colors.blue),
-        _buildSensorCard('Raw Soil Reading', '$soilRaw', 'Sensor Value',
-            Icons.analytics, Colors.purple),
-        _buildPumpControlCard(isPumpOn),
-      ],
-    );
-  }
+class _PumpControlCard extends StatelessWidget {
+  final DashboardController controller;
+  final SensorReading reading;
 
-  Widget _buildPumpControlCard(bool isOn) {
+  const _PumpControlCard({
+    required this.controller,
+    required this.reading,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final ack = controller.lastCommandAck;
+    final disabled = reading.safetyLockout ||
+        !reading.soilValid ||
+        (reading.waterLevelSensorEnabled && reading.waterLow);
+
     return Card(
-      elevation: 4,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      elevation: 2,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       child: Padding(
-        padding: const EdgeInsets.all(16.0),
+        padding: const EdgeInsets.all(14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            const Text('Water Pump',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Text(
+                  'Water Pump',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                ),
+                Chip(
+                  visualDensity: VisualDensity.compact,
+                  label: Text(
+                    reading.pumpOn ? 'ON' : 'OFF',
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  backgroundColor: (reading.pumpOn ? Colors.green : Colors.grey)
+                      .withValues(alpha: 0.16),
+                ),
+              ],
+            ),
             Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                const Flexible(
-                    child: Text('OFF',
-                        style: TextStyle(
-                            fontWeight: FontWeight.bold, fontSize: 12))),
-                Switch.adaptive(
-                  value: isOn,
-                  onChanged: _setPumpStatus,
-                  activeColor: _primaryColor,
+                const Text('OFF',
+                    style: TextStyle(fontWeight: FontWeight.w600)),
+                const SizedBox(width: 8),
+                Semantics(
+                  label: 'Toggle water pump',
+                  toggled: reading.pumpOn,
+                  child: Switch.adaptive(
+                    value: reading.pumpOn,
+                    activeThumbColor: _primaryColor,
+                    onChanged: disabled
+                        ? null
+                        : (val) async {
+                            final res = await controller.setPump(val);
+                            if (context.mounted && !res.ok) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text(res.message)),
+                              );
+                            }
+                          },
+                  ),
                 ),
-                const Flexible(
-                    child: Text('ON',
-                        style: TextStyle(
-                            fontWeight: FontWeight.bold, fontSize: 12))),
+                const SizedBox(width: 8),
+                const Text('ON', style: TextStyle(fontWeight: FontWeight.w600)),
               ],
+            ),
+            Text(
+              reading.manualOverride
+                  ? 'Manual override (${reading.overrideRemainingSec}s left)'
+                  : (ack != null ? 'Ack: ${ack.ackId}' : 'Safe state enforced'),
+              style: Theme.of(context).textTheme.bodySmall,
+              overflow: TextOverflow.ellipsis,
             ),
           ],
         ),
       ),
     );
   }
+}
 
-  Widget _buildChartCard() {
+class _AutoIrrigationCard extends StatelessWidget {
+  final DashboardController controller;
+
+  const _AutoIrrigationCard({required this.controller});
+
+  @override
+  Widget build(BuildContext context) {
+    final t = controller.thresholds;
     return Card(
-      elevation: 4,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      child: Padding(
-        padding: const EdgeInsets.all(16.0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                const Text('Soil Moisture Monitor',
-                    style:
-                        TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
-                Row(
-                  children: [
-                    Container(
-                      width: 12,
-                      height: 12,
-                      decoration: BoxDecoration(
-                        color: Colors.green,
-                        shape: BoxShape.circle,
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.green.withOpacity(0.5),
-                            blurRadius: 8,
-                            spreadRadius: 2,
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    ValueListenableBuilder<int>(
-                      valueListenable: _currentMoisture,
-                      builder: (context, moisture, child) {
-                        return Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 12, vertical: 6),
-                          decoration: BoxDecoration(
-                            color: Colors.blue.withOpacity(0.1),
-                            borderRadius: BorderRadius.circular(20),
-                          ),
-                          child: Text(
-                            '$moisture%',
-                            style: const TextStyle(
-                                fontSize: 18,
-                                fontWeight: FontWeight.bold,
-                                color: Colors.blue),
-                          ),
-                        );
-                      },
-                    ),
-                  ],
+      elevation: 2,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      child: SwitchListTile.adaptive(
+        value: controller.autoEnabled,
+        activeThumbColor: _primaryColor,
+        secondary: Icon(
+          controller.autoEnabled ? Icons.autorenew : Icons.pan_tool_outlined,
+          color: controller.autoEnabled ? Colors.green : Colors.orange,
+        ),
+        title: Text(
+          controller.autoEnabled
+              ? 'Automatic Irrigation Mode'
+              : 'Manual Override Mode',
+          style: const TextStyle(fontWeight: FontWeight.bold),
+        ),
+        subtitle: Text(
+          controller.autoEnabled
+              ? 'Turns ON ≤ ${t.onThreshold}% moisture, OFF ≥ ${t.offThreshold}% (max ${t.maxRuntimeSec}s run)'
+              : 'Auto-watering paused. Use the Water Pump switch for 30s manual control.',
+        ),
+        onChanged: controller.setAutoMode,
+      ),
+    );
+  }
+}
+
+class _SchedulesCard extends StatelessWidget {
+  final DashboardController controller;
+
+  const _SchedulesCard({required this.controller});
+
+  Future<void> _addScheduleDialog(BuildContext context) async {
+    final labelController = TextEditingController(text: 'Morning Watering');
+    TimeOfDay selectedTime = const TimeOfDay(hour: 6, minute: 30);
+    int durationSec = 30;
+
+    final created = await showDialog<IrrigationSchedule>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setState) => AlertDialog(
+          title: const Text('Add Irrigation Schedule'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: labelController,
+                decoration: const InputDecoration(
+                  labelText: 'Label',
+                  border: OutlineInputBorder(),
                 ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            SizedBox(
-              height: 280,
-              child: ValueListenableBuilder<List<FlSpot>>(
-                valueListenable: _soilMoistureData,
-                builder: (context, data, child) {
-                  if (data.isEmpty) {
-                    return const Center(child: Text('Waiting for data...'));
-                  }
-
-                  final lastX = data.last.x;
-                  double minX = 0;
-                  double maxX = 60;
-
-                  if (lastX > 60) {
-                    minX = lastX - 60;
-                    maxX = lastX;
-                  } else {
-                    maxX = 60;
-                  }
-
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Recording for ${lastX.toInt()} seconds',
-                        style: TextStyle(fontSize: 12, color: Colors.grey[600]),
-                      ),
-                      const SizedBox(height: 8),
-                      Expanded(
-                        child: Padding(
-                          padding: const EdgeInsets.only(right: 8, top: 8),
-                          child: LineChart(
-                            LineChartData(
-                              clipData: const FlClipData.all(),
-                              gridData: FlGridData(
-                                show: true,
-                                drawVerticalLine: true,
-                                horizontalInterval: 20,
-                                verticalInterval: 10,
-                                getDrawingHorizontalLine: (value) {
-                                  return FlLine(
-                                    color: Colors.grey.withOpacity(0.2),
-                                    strokeWidth: 1,
-                                  );
-                                },
-                                getDrawingVerticalLine: (value) {
-                                  return FlLine(
-                                    color: Colors.grey.withOpacity(0.2),
-                                    strokeWidth: 1,
-                                  );
-                                },
-                              ),
-                              titlesData: FlTitlesData(
-                                show: true,
-                                rightTitles: const AxisTitles(
-                                  sideTitles: SideTitles(showTitles: false),
-                                ),
-                                topTitles: const AxisTitles(
-                                  sideTitles: SideTitles(showTitles: false),
-                                ),
-                                bottomTitles: AxisTitles(
-                                  axisNameWidget: const Text(
-                                    'Time (seconds ago)',
-                                    style: TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.bold),
-                                  ),
-                                  sideTitles: SideTitles(
-                                    showTitles: true,
-                                    reservedSize: 30,
-                                    interval: 10,
-                                    getTitlesWidget: (value, meta) {
-                                      final relativeTime =
-                                          (lastX - value).toInt();
-                                      return Padding(
-                                        padding:
-                                            const EdgeInsets.only(top: 8.0),
-                                        child: Text(
-                                          relativeTime >= 0
-                                              ? '-$relativeTime'
-                                              : value.toInt().toString(),
-                                          style: const TextStyle(fontSize: 10),
-                                        ),
-                                      );
-                                    },
-                                  ),
-                                ),
-                                leftTitles: AxisTitles(
-                                  axisNameWidget: const Text(
-                                    'Moisture %',
-                                    style: TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.bold),
-                                  ),
-                                  sideTitles: SideTitles(
-                                    showTitles: true,
-                                    interval: 20,
-                                    reservedSize: 40,
-                                    getTitlesWidget: (value, meta) {
-                                      return Text(
-                                        '${value.toInt()}%',
-                                        style: const TextStyle(fontSize: 10),
-                                      );
-                                    },
-                                  ),
-                                ),
-                              ),
-                              borderData: FlBorderData(
-                                show: true,
-                                border: Border.all(
-                                    color: Colors.grey.withOpacity(0.5),
-                                    width: 1),
-                              ),
-                              minX: minX,
-                              maxX: maxX,
-                              minY: 0,
-                              maxY: 100,
-                              lineBarsData: [
-                                LineChartBarData(
-                                  spots: data,
-                                  isCurved: true,
-                                  curveSmoothness: 0.3,
-                                  color: Colors.blue,
-                                  barWidth: 2.5,
-                                  isStrokeCapRound: true,
-                                  dotData: const FlDotData(
-                                    show: false,
-                                  ),
-                                  belowBarData: BarAreaData(
-                                    show: true,
-                                    gradient: LinearGradient(
-                                      colors: [
-                                        Colors.blue.withOpacity(0.3),
-                                        Colors.blue.withOpacity(0.05),
-                                      ],
-                                      begin: Alignment.topCenter,
-                                      end: Alignment.bottomCenter,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                              lineTouchData: LineTouchData(
-                                enabled: true,
-                                touchTooltipData: LineTouchTooltipData(
-                                  getTooltipItems: (touchedSpots) {
-                                    return touchedSpots.map((spot) {
-                                      final time = spot.x.toInt();
-                                      final moisture = spot.y.toInt();
-                                      return LineTooltipItem(
-                                        '$moisture% at ${time}s',
-                                        const TextStyle(
-                                            color: Colors.white,
-                                            fontWeight: FontWeight.bold),
-                                      );
-                                    }).toList();
-                                  },
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          _buildLegendItem('Soil Moisture %', Colors.blue),
-                        ],
-                      ),
-                    ],
-                  );
-                },
               ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildPumpStatusChart() {
-    return Card(
-      elevation: 4,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      child: Padding(
-        padding: const EdgeInsets.all(16.0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                const Text('Pump On-Time Monitor',
-                    style:
-                        TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
-                ValueListenableBuilder<bool>(
-                  valueListenable: _isPumpOn,
-                  builder: (context, isPumpOn, child) {
-                    return Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 6),
-                      decoration: BoxDecoration(
-                        color: isPumpOn
-                            ? Colors.green.withOpacity(0.1)
-                            : Colors.grey.withOpacity(0.1),
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      child: Text(
-                        isPumpOn ? 'ON' : 'OFF',
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.bold,
-                          color: isPumpOn ? Colors.green : Colors.grey,
-                        ),
-                      ),
+              const SizedBox(height: 12),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Start Time'),
+                trailing: TextButton(
+                  onPressed: () async {
+                    final picked = await showTimePicker(
+                      context: ctx,
+                      initialTime: selectedTime,
                     );
+                    if (picked != null) {
+                      setState(() => selectedTime = picked);
+                    }
                   },
+                  child: Text(selectedTime.format(ctx)),
                 ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            SizedBox(
-              height: 200,
-              child: ValueListenableBuilder<List<FlSpot>>(
-                valueListenable: _pumpStatusData,
-                builder: (context, data, child) {
-                  if (data.isEmpty) {
-                    return const Center(child: Text('Waiting for data...'));
-                  }
-
-                  final lastX = data.last.x;
-                  double minX = 0;
-                  double maxX = 60;
-
-                  if (lastX > 60) {
-                    minX = lastX - 60;
-                    maxX = lastX;
-                  } else {
-                    maxX = 60;
-                  }
-
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Tracking for ${lastX.toInt()} seconds',
-                        style: TextStyle(fontSize: 12, color: Colors.grey[600]),
-                      ),
-                      const SizedBox(height: 8),
-                      Expanded(
-                        child: Padding(
-                          padding: const EdgeInsets.only(
-                              right: 8, top: 8, bottom: 8),
-                          child: LineChart(
-                            LineChartData(
-                              clipData: const FlClipData.all(),
-                              gridData: FlGridData(
-                                show: true,
-                                drawVerticalLine: true,
-                                horizontalInterval: 0.5,
-                                verticalInterval: 10,
-                                getDrawingHorizontalLine: (value) {
-                                  return FlLine(
-                                    color: Colors.grey.withOpacity(0.2),
-                                    strokeWidth: 1,
-                                  );
-                                },
-                                getDrawingVerticalLine: (value) {
-                                  return FlLine(
-                                    color: Colors.grey.withOpacity(0.2),
-                                    strokeWidth: 1,
-                                  );
-                                },
-                              ),
-                              titlesData: FlTitlesData(
-                                show: true,
-                                rightTitles: const AxisTitles(
-                                  sideTitles: SideTitles(showTitles: false),
-                                ),
-                                topTitles: const AxisTitles(
-                                  sideTitles: SideTitles(showTitles: false),
-                                ),
-                                bottomTitles: AxisTitles(
-                                  axisNameWidget: const Text(
-                                    'Time (seconds ago)',
-                                    style: TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.bold),
-                                  ),
-                                  sideTitles: SideTitles(
-                                    showTitles: true,
-                                    reservedSize: 30,
-                                    interval: 10,
-                                    getTitlesWidget: (value, meta) {
-                                      final relativeTime =
-                                          (lastX - value).toInt();
-                                      return Padding(
-                                        padding:
-                                            const EdgeInsets.only(top: 8.0),
-                                        child: Text(
-                                          relativeTime >= 0
-                                              ? '-$relativeTime'
-                                              : value.toInt().toString(),
-                                          style: const TextStyle(fontSize: 10),
-                                        ),
-                                      );
-                                    },
-                                  ),
-                                ),
-                                leftTitles: AxisTitles(
-                                  axisNameWidget: const Text(
-                                    'Status',
-                                    style: TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.bold),
-                                  ),
-                                  sideTitles: SideTitles(
-                                    showTitles: true,
-                                    interval: 1,
-                                    reservedSize: 40,
-                                    getTitlesWidget: (value, meta) {
-                                      if (value == 0) {
-                                        return const Text('OFF',
-                                            style: TextStyle(fontSize: 10));
-                                      } else if (value == 1) {
-                                        return const Text('ON',
-                                            style: TextStyle(fontSize: 10));
-                                      }
-                                      return const SizedBox();
-                                    },
-                                  ),
-                                ),
-                              ),
-                              borderData: FlBorderData(
-                                show: true,
-                                border: Border.all(
-                                    color: Colors.grey.withOpacity(0.5),
-                                    width: 1),
-                              ),
-                              minX: minX,
-                              maxX: maxX,
-                              minY: -0.1,
-                              maxY: 1.1,
-                              lineBarsData: [
-                                LineChartBarData(
-                                  spots: data,
-                                  isCurved: false,
-                                  color: Colors.green,
-                                  barWidth: 3,
-                                  isStrokeCapRound: false,
-                                  isStepLineChart: true,
-                                  dotData: const FlDotData(
-                                    show: false,
-                                  ),
-                                  belowBarData: BarAreaData(
-                                    show: true,
-                                    color: Colors.green.withOpacity(0.2),
-                                  ),
-                                ),
-                              ],
-                              lineTouchData: LineTouchData(
-                                enabled: true,
-                                touchTooltipData: LineTouchTooltipData(
-                                  getTooltipItems: (touchedSpots) {
-                                    return touchedSpots.map((spot) {
-                                      final time = spot.x.toInt();
-                                      final status = spot.y == 1 ? 'ON' : 'OFF';
-                                      return LineTooltipItem(
-                                        'Pump $status at ${time}s',
-                                        const TextStyle(
-                                            color: Colors.white,
-                                            fontWeight: FontWeight.bold),
-                                      );
-                                    }).toList();
-                                  },
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          _buildLegendItem('Pump Status', Colors.green),
-                        ],
-                      ),
-                    ],
-                  );
-                },
               ),
+              Text('Run Duration: ${durationSec}s'),
+              Slider(
+                value: durationSec.toDouble(),
+                min: 10,
+                max: 300,
+                divisions: 29,
+                onChanged: (v) => setState(() => durationSec = v.round()),
+              ),
+              const Text(
+                'Note: App-managed schedules trigger while the dashboard is running; standalone offline hardware scheduling requires an RTC/NTP module.',
+                style: TextStyle(fontSize: 11, color: Colors.grey),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () {
+                Navigator.of(ctx).pop(
+                  IrrigationSchedule(
+                    id: 'sched_${DateTime.now().millisecondsSinceEpoch}',
+                    label: labelController.text.trim().isEmpty
+                        ? 'Scheduled Irrigation'
+                        : labelController.text.trim(),
+                    hour: selectedTime.hour,
+                    minute: selectedTime.minute,
+                    durationSec: durationSec,
+                  ),
+                );
+              },
+              child: const Text('Add'),
             ),
           ],
         ),
       ),
     );
+    labelController.dispose();
+
+    if (created != null) {
+      await controller.addSchedule(created);
+    }
   }
 
-  Widget _buildElectricityConsumptionCard() {
+  @override
+  Widget build(BuildContext context) {
+    final schedules = controller.schedules;
     return Card(
-      elevation: 4,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      elevation: 2,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       child: Padding(
-        padding: const EdgeInsets.all(16.0),
-        child: ValueListenableBuilder<double>(
-          valueListenable: _totalPumpOnTimeSeconds,
-          builder: (context, runtime, child) {
-            // Calculate energy consumed in kWh
-            final energyConsumedKWh = (runtime / 3600) * (_pumpWattage / 1000);
-            // Calculate cost in rupees
-            final totalCost = energyConsumedKWh * _electricityRatePerKWh;
-
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 const Text(
-                  'Electricity Consumption & Cost',
-                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                  'Irrigation Schedules',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
                 ),
-                const SizedBox(height: 20),
-                Row(
-                  children: [
-                    Expanded(
-                      child: _buildConsumptionMetric(
-                        'Total Runtime',
-                        '${(runtime / 60).toStringAsFixed(1)} min',
-                        Icons.timer,
-                        Colors.blue,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: _buildConsumptionMetric(
-                        'Energy Used',
-                        '${energyConsumedKWh.toStringAsFixed(3)} kWh',
-                        Icons.bolt,
-                        Colors.orange,
-                      ),
-                    ),
-                  ],
+                FilledButton.tonalIcon(
+                  onPressed: () => _addScheduleDialog(context),
+                  icon: const Icon(Icons.add_alarm, size: 18),
+                  label: const Text('Add'),
                 ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: _buildConsumptionMetric(
-                        'Total Cost',
-                        '₹${totalCost.toStringAsFixed(2)}',
-                        Icons.currency_rupee,
-                        Colors.green,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: _buildConsumptionMetric(
-                        'Rate',
-                        '₹$_electricityRatePerKWh/kWh',
-                        Icons.info_outline,
-                        Colors.purple,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: Colors.grey.withOpacity(0.1),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Row(
+              ],
+            ),
+            const SizedBox(height: 8),
+            if (schedules.isEmpty)
+              const Text(
+                'No schedules configured. Tap Add to schedule automated runs while connected.',
+                style: TextStyle(color: Colors.grey),
+              )
+            else
+              ...schedules.map(
+                (s) => ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.schedule),
+                  title: Text('${s.label} (${s.formattedTime()})'),
+                  subtitle: Text('Duration: ${s.durationSec}s'),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(Icons.lightbulb_outline,
-                          size: 20, color: Colors.grey[700]),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          'Pump: ${_pumpWattage.toInt()}W (${(_pumpWattage / 1000).toStringAsFixed(2)} kW)',
-                          style:
-                              TextStyle(fontSize: 12, color: Colors.grey[700]),
-                        ),
+                      Switch.adaptive(
+                        value: s.enabled,
+                        onChanged: (v) => controller.toggleSchedule(s.id, v),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.delete_outline),
+                        tooltip: 'Delete schedule',
+                        onPressed: () => controller.removeSchedule(s.id),
                       ),
                     ],
                   ),
                 ),
-              ],
-            );
-          },
+              ),
+          ],
         ),
       ),
     );
   }
+}
 
-  Widget _buildConsumptionMetric(
-    String label,
-    String value,
-    IconData icon,
-    Color color,
-  ) {
+class _ResponsiveChartsSection extends StatelessWidget {
+  final DashboardController controller;
+
+  const _ResponsiveChartsSection({required this.controller});
+
+  @override
+  Widget build(BuildContext context) {
+    final reading = controller.latestReading;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final isWide = constraints.maxWidth >= 900;
+        final soilCard = SoilMoistureChartCard(
+          spots: controller.soilMoistureSpots,
+          currentMoisture: reading?.soilPercent,
+          thresholds: controller.thresholds,
+        );
+        final envCard = EnvironmentChartCard(
+          tempSpots: controller.temperatureSpots,
+          humiditySpots: controller.humiditySpots,
+        );
+        final pumpCard = PumpStatusChartCard(
+          spots: controller.pumpStatusSpots,
+          isPumpOn: reading?.pumpOn ?? false,
+        );
+
+        if (isWide) {
+          return Column(
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(child: soilCard),
+                  const SizedBox(width: 12),
+                  Expanded(child: envCard),
+                ],
+              ),
+              const SizedBox(height: 12),
+              pumpCard,
+            ],
+          );
+        }
+
+        return Column(
+          children: [
+            soilCard,
+            const SizedBox(height: 12),
+            envCard,
+            const SizedBox(height: 12),
+            pumpCard,
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _ElectricityCard extends StatelessWidget {
+  final DashboardController controller;
+
+  const _ElectricityCard({required this.controller});
+
+  @override
+  Widget build(BuildContext context) {
+    final runtimeMin =
+        (controller.totalRuntimeSeconds / 60.0).toStringAsFixed(1);
+    final kwh = controller.energyConsumedKWh.toStringAsFixed(3);
+    final cost = controller.totalElectricityCost.toStringAsFixed(2);
+
+    return Card(
+      elevation: 2,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Estimated Energy & Cost',
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 12,
+              runSpacing: 12,
+              children: [
+                _StatPill(
+                  label: 'Total Runtime',
+                  value: '$runtimeMin min',
+                  color: Colors.blue,
+                ),
+                _StatPill(
+                  label: 'Energy Used',
+                  value: '$kwh kWh',
+                  color: Colors.orange,
+                ),
+                _StatPill(
+                  label: 'Estimated Cost',
+                  value: '₹$cost',
+                  color: Colors.green,
+                ),
+                _StatPill(
+                  label: 'Pump Rating',
+                  value:
+                      '${controller.pumpWattage.toInt()}W @ ₹${controller.electricityRatePerKWh}/kWh',
+                  color: Colors.purple,
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _StatPill extends StatelessWidget {
+  final String label;
+  final String value;
+  final Color color;
+
+  const _StatPill({
+    required this.label,
+    required this.value,
+    required this.color,
+  });
+
+  @override
+  Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       decoration: BoxDecoration(
-        color: color.withOpacity(0.1),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: color.withOpacity(0.3), width: 1),
+        color: color.withValues(alpha: 0.1),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: color.withValues(alpha: 0.3)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Icon(icon, size: 20, color: color),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  label,
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: Colors.grey[700],
-                    fontWeight: FontWeight.w500,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
+          Text(label, style: const TextStyle(fontSize: 11)),
+          const SizedBox(height: 4),
           Text(
             value,
             style: TextStyle(
-              fontSize: 18,
+              fontSize: 15,
               fontWeight: FontWeight.bold,
               color: color,
             ),
@@ -1220,480 +1064,39 @@ class _IrrigationDashboardState extends State<IrrigationDashboard> {
       ),
     );
   }
+}
 
-  Widget _buildEnergyConsumptionGraph() {
+class _DebugLogsCard extends StatelessWidget {
+  final List<String> logs;
+
+  const _DebugLogsCard({required this.logs});
+
+  @override
+  Widget build(BuildContext context) {
     return Card(
-      elevation: 4,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      child: Padding(
-        padding: const EdgeInsets.all(16.0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Energy & Cost Trends',
-              style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 16),
-            SizedBox(
-              height: 250,
-              child: ValueListenableBuilder<List<FlSpot>>(
-                valueListenable: _energyConsumptionData,
-                builder: (context, energyData, child) {
-                  if (energyData.isEmpty) {
-                    return const Center(child: Text('Waiting for data...'));
-                  }
-
-                  final lastX = energyData.last.x;
-                  double minX = 0;
-                  double maxX = 60;
-
-                  if (lastX > 60) {
-                    minX = lastX - 60;
-                    maxX = lastX;
-                  } else {
-                    maxX = 60;
-                  }
-
-                  // Get max values for Y axis
-                  final maxEnergy = energyData
-                      .map((e) => e.y)
-                      .reduce((a, b) => a > b ? a : b);
-                  final maxCost = _costData.value.isNotEmpty
-                      ? _costData.value
-                          .map((e) => e.y)
-                          .reduce((a, b) => a > b ? a : b)
-                      : 0.0;
-
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Tracking for ${lastX.toInt()} seconds',
-                        style: TextStyle(fontSize: 12, color: Colors.grey[600]),
-                      ),
-                      const SizedBox(height: 8),
-                      Expanded(
-                        child: Padding(
-                          padding: const EdgeInsets.only(right: 8, top: 8),
-                          child: LineChart(
-                            LineChartData(
-                              clipData: const FlClipData.all(),
-                              gridData: FlGridData(
-                                show: true,
-                                drawVerticalLine: true,
-                                horizontalInterval:
-                                    (maxEnergy > 0 ? maxEnergy / 5 : 0.001),
-                                verticalInterval: 10,
-                                getDrawingHorizontalLine: (value) {
-                                  return FlLine(
-                                    color: Colors.grey.withOpacity(0.2),
-                                    strokeWidth: 1,
-                                  );
-                                },
-                                getDrawingVerticalLine: (value) {
-                                  return FlLine(
-                                    color: Colors.grey.withOpacity(0.2),
-                                    strokeWidth: 1,
-                                  );
-                                },
-                              ),
-                              titlesData: FlTitlesData(
-                                show: true,
-                                rightTitles: AxisTitles(
-                                  axisNameWidget: const Text(
-                                    'Cost (₹)',
-                                    style: TextStyle(
-                                        fontSize: 10,
-                                        fontWeight: FontWeight.bold),
-                                  ),
-                                  sideTitles: SideTitles(
-                                    showTitles: true,
-                                    reservedSize: 45,
-                                    getTitlesWidget: (value, meta) {
-                                      return Text(
-                                        '₹${value.toStringAsFixed(2)}',
-                                        style: const TextStyle(
-                                            fontSize: 9, color: Colors.green),
-                                      );
-                                    },
-                                  ),
-                                ),
-                                topTitles: const AxisTitles(
-                                  sideTitles: SideTitles(showTitles: false),
-                                ),
-                                bottomTitles: AxisTitles(
-                                  axisNameWidget: const Text(
-                                    'Time (seconds ago)',
-                                    style: TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.bold),
-                                  ),
-                                  sideTitles: SideTitles(
-                                    showTitles: true,
-                                    reservedSize: 30,
-                                    interval: 10,
-                                    getTitlesWidget: (value, meta) {
-                                      final relativeTime =
-                                          (lastX - value).toInt();
-                                      return Padding(
-                                        padding:
-                                            const EdgeInsets.only(top: 8.0),
-                                        child: Text(
-                                          relativeTime >= 0
-                                              ? '-$relativeTime'
-                                              : value.toInt().toString(),
-                                          style: const TextStyle(fontSize: 10),
-                                        ),
-                                      );
-                                    },
-                                  ),
-                                ),
-                                leftTitles: AxisTitles(
-                                  axisNameWidget: const Text(
-                                    'Energy (kWh)',
-                                    style: TextStyle(
-                                        fontSize: 10,
-                                        fontWeight: FontWeight.bold),
-                                  ),
-                                  sideTitles: SideTitles(
-                                    showTitles: true,
-                                    reservedSize: 50,
-                                    getTitlesWidget: (value, meta) {
-                                      return Text(
-                                        value.toStringAsFixed(3),
-                                        style: const TextStyle(
-                                            fontSize: 9, color: Colors.orange),
-                                      );
-                                    },
-                                  ),
-                                ),
-                              ),
-                              borderData: FlBorderData(
-                                show: true,
-                                border: Border.all(
-                                    color: Colors.grey.withOpacity(0.5),
-                                    width: 1),
-                              ),
-                              minX: minX,
-                              maxX: maxX,
-                              minY: 0,
-                              maxY: maxEnergy > 0 ? maxEnergy * 1.1 : 0.001,
-                              lineBarsData: [
-                                // Energy consumption line (Orange)
-                                LineChartBarData(
-                                  spots: energyData,
-                                  isCurved: true,
-                                  curveSmoothness: 0.3,
-                                  color: Colors.orange,
-                                  barWidth: 2.5,
-                                  isStrokeCapRound: true,
-                                  dotData: const FlDotData(show: false),
-                                  belowBarData: BarAreaData(
-                                    show: true,
-                                    gradient: LinearGradient(
-                                      colors: [
-                                        Colors.orange.withOpacity(0.3),
-                                        Colors.orange.withOpacity(0.05),
-                                      ],
-                                      begin: Alignment.topCenter,
-                                      end: Alignment.bottomCenter,
-                                    ),
-                                  ),
-                                ),
-                                // Cost line (Green) - scaled to fit on same axis
-                                if (_costData.value.isNotEmpty)
-                                  LineChartBarData(
-                                    spots: _costData.value.map((spot) {
-                                      // Scale cost to energy range for visualization
-                                      final scaledY =
-                                          maxEnergy > 0 && maxCost > 0
-                                              ? (spot.y / maxCost) * maxEnergy
-                                              : spot.y;
-                                      return FlSpot(spot.x, scaledY);
-                                    }).toList(),
-                                    isCurved: true,
-                                    curveSmoothness: 0.3,
-                                    color: Colors.green,
-                                    barWidth: 2.5,
-                                    isStrokeCapRound: true,
-                                    dotData: const FlDotData(show: false),
-                                  ),
-                              ],
-                              lineTouchData: LineTouchData(
-                                enabled: true,
-                                touchTooltipData: LineTouchTooltipData(
-                                  getTooltipItems: (touchedSpots) {
-                                    return touchedSpots.map((spot) {
-                                      final time = spot.x.toInt();
-                                      if (spot.barIndex == 0) {
-                                        return LineTooltipItem(
-                                          'Energy: ${spot.y.toStringAsFixed(3)} kWh at ${time}s',
-                                          const TextStyle(
-                                              color: Colors.white,
-                                              fontWeight: FontWeight.bold),
-                                        );
-                                      } else {
-                                        // Get actual cost value
-                                        final actualCost = _costData.value
-                                            .firstWhere(
-                                              (e) => e.x == spot.x,
-                                              orElse: () => FlSpot(spot.x, 0),
-                                            )
-                                            .y;
-                                        return LineTooltipItem(
-                                          'Cost: ₹${actualCost.toStringAsFixed(2)} at ${time}s',
-                                          const TextStyle(
-                                              color: Colors.white,
-                                              fontWeight: FontWeight.bold),
-                                        );
-                                      }
-                                    }).toList();
-                                  },
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          _buildLegendItem('Energy (kWh)', Colors.orange),
-                          const SizedBox(width: 20),
-                          _buildLegendItem('Cost (₹)', Colors.green),
-                        ],
-                      ),
-                    ],
-                  );
-                },
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildLegendItem(String label, Color color) {
-    return Row(
-      children: [
-        Container(
-          width: 20,
-          height: 3,
-          color: color,
-        ),
-        const SizedBox(width: 6),
-        Text(
-          label,
-          style: TextStyle(fontSize: 11, color: Colors.grey[700]),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildDebugLogCard() {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-
-    return Card(
-      elevation: 4,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      child: Padding(
-        padding: const EdgeInsets.all(16.0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Debug Logs',
-              style: TextStyle(
-                fontSize: 20,
-                fontWeight: FontWeight.bold,
-                color: isDark ? Colors.white : Colors.black,
-              ),
-            ),
-            const SizedBox(height: 16),
-            Container(
-              height: 150,
-              decoration: BoxDecoration(
-                color: isDark ? Colors.grey[900] : Colors.grey[100],
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(
-                  color: isDark ? Colors.grey[700]! : Colors.grey[300]!,
-                  width: 1,
-                ),
-              ),
-              child: ValueListenableBuilder<List<String>>(
-                valueListenable: _debugLogs,
-                builder: (context, logs, child) {
-                  return ListView.builder(
-                    reverse: true,
+      elevation: 2,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      child: ExpansionTile(
+        title: Text('System Logs (${logs.length})'),
+        children: [
+          Container(
+            height: 160,
+            padding: const EdgeInsets.all(8),
+            child: logs.isEmpty
+                ? const Center(child: Text('No log entries yet.'))
+                : ListView.builder(
                     itemCount: logs.length,
-                    itemBuilder: (context, index) {
-                      return Padding(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 8.0, vertical: 4.0),
-                        child: Text(
-                          logs[index],
-                          style: TextStyle(
-                            fontFamily: 'monospace',
-                            fontSize: 12,
-                            color: isDark ? Colors.green[300] : Colors.black87,
-                          ),
-                        ),
-                      );
-                    },
-                  );
-                },
-              ),
-            ),
-          ],
-        ),
+                    itemBuilder: (_, idx) => Text(
+                      logs[idx],
+                      style: const TextStyle(
+                        fontFamily: 'monospace',
+                        fontSize: 11,
+                      ),
+                    ),
+                  ),
+          ),
+        ],
       ),
     );
-  }
-
-  void _handleData(Map<String, dynamic> dataMap) {
-    final int soilPercent = dataMap['soil_percent'] as int? ?? 0;
-    final int soilRaw = dataMap['soil_raw'] as int? ?? 0;
-    final String pumpStatus = dataMap['pump'] as String? ?? 'OFF';
-
-    // Only update if data has changed
-    if (soilPercent == _lastSoilPercent &&
-        soilRaw == _lastSoilRaw &&
-        pumpStatus == _lastPumpStatus) {
-      return;
-    }
-
-    _lastSoilPercent = soilPercent;
-    _lastSoilRaw = soilRaw;
-    _lastPumpStatus = pumpStatus;
-
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-
-      // Update chart data without full rebuild
-      final now = DateTime.now();
-      final x = now.difference(_startTime!).inSeconds.toDouble();
-
-      // Update soil moisture data
-      final newData = List<FlSpot>.from(_soilMoistureData.value);
-      newData.add(FlSpot(x, soilPercent.toDouble()));
-      _soilMoistureData.value = newData;
-      _currentMoisture.value = soilPercent;
-
-      // Update pump status data (1 for ON, 0 for OFF)
-      final isPumpCurrentlyOn = pumpStatus.toUpperCase() == 'ON';
-      final pumpData = List<FlSpot>.from(_pumpStatusData.value);
-      pumpData.add(FlSpot(x, isPumpCurrentlyOn ? 1.0 : 0.0));
-      _pumpStatusData.value = pumpData;
-
-      // Calculate total pump on-time and energy
-      if (isPumpCurrentlyOn && !_isPumpOn.value) {
-        // Pump just turned ON - start the continuous update timer
-        _pumpOnStartTime = now;
-        _startRuntimeUpdateTimer();
-      } else if (isPumpCurrentlyOn && _pumpOnStartTime != null) {
-        // Pump is still ON, calculate runtime
-        final runtimeSeconds =
-            now.difference(_pumpOnStartTime!).inSeconds.toDouble();
-        _totalPumpOnTimeSeconds.value = runtimeSeconds;
-      } else if (!isPumpCurrentlyOn && _isPumpOn.value) {
-        // Pump just turned OFF, stop the timer and finalize the runtime
-        _runtimeUpdateTimer?.cancel();
-        if (_pumpOnStartTime != null) {
-          final runtimeSeconds =
-              now.difference(_pumpOnStartTime!).inSeconds.toDouble();
-          _totalPumpOnTimeSeconds.value = runtimeSeconds;
-        }
-      }
-
-      // Calculate and store energy consumption and cost
-      final energyKWh =
-          (_totalPumpOnTimeSeconds.value / 3600) * (_pumpWattage / 1000);
-      final cost = energyKWh * _electricityRatePerKWh;
-
-      final energyData = List<FlSpot>.from(_energyConsumptionData.value);
-      energyData.add(FlSpot(x, energyKWh));
-      _energyConsumptionData.value = energyData;
-
-      final costDataList = List<FlSpot>.from(_costData.value);
-      costDataList.add(FlSpot(x, cost));
-      _costData.value = costDataList;
-
-      _isPumpOn.value = isPumpCurrentlyOn;
-
-      // No setState needed - ValueNotifiers handle updates automatically
-    });
-  }
-
-  Future<void> _checkAndControlPump(
-      int soilPercent, bool currentPumpStatus) async {
-    try {
-      // If soil moisture is too low and pump is OFF, turn it ON
-      if (soilPercent < _soilMoistureThreshold && !currentPumpStatus) {
-        _log(
-            'Auto-Irrigation: Soil moisture ($soilPercent%) below threshold ($_soilMoistureThreshold%). Turning pump ON.');
-        await _databaseRef.update({'pump': 'ON'});
-      }
-      // If soil moisture is sufficient and pump is ON, turn it OFF
-      else if (soilPercent >= _soilMoistureSafeLevel && currentPumpStatus) {
-        _log(
-            'Auto-Irrigation: Soil moisture ($soilPercent%) reached safe level ($_soilMoistureSafeLevel%). Turning pump OFF.');
-        await _databaseRef.update({'pump': 'OFF'});
-      }
-    } catch (e) {
-      _log('Auto-Irrigation Error: $e');
-    }
-  }
-
-  void _startRuntimeUpdateTimer() {
-    // Cancel any existing timer
-    _runtimeUpdateTimer?.cancel();
-
-    // Create a timer that updates every second while pump is ON
-    _runtimeUpdateTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
-      if (!mounted || !_isPumpOn.value || _pumpOnStartTime == null) {
-        timer.cancel();
-        return;
-      }
-
-      // Calculate current runtime
-      final now = DateTime.now();
-      final runtimeSeconds =
-          now.difference(_pumpOnStartTime!).inSeconds.toDouble();
-      _totalPumpOnTimeSeconds.value = runtimeSeconds;
-
-      // Calculate energy and cost
-      final x = now.difference(_startTime!).inSeconds.toDouble();
-      final energyKWh = (runtimeSeconds / 3600) * (_pumpWattage / 1000);
-      final cost = energyKWh * _electricityRatePerKWh;
-
-      // Update energy data
-      final energyData = List<FlSpot>.from(_energyConsumptionData.value);
-      energyData.add(FlSpot(x, energyKWh));
-      _energyConsumptionData.value = energyData;
-
-      // Update cost data
-      final costDataList = List<FlSpot>.from(_costData.value);
-      costDataList.add(FlSpot(x, cost));
-      _costData.value = costDataList;
-
-      // No setState needed - ValueNotifiers handle updates automatically
-    });
-  }
-
-  void _log(String message) {
-    final logMessage = '[${DateTime.now().toIso8601String()}] $message';
-    debugPrint(logMessage);
-    // Update logs without setState to avoid full UI rebuild
-    if (mounted) {
-      final newLogs = List<String>.from(_debugLogs.value);
-      newLogs.insert(0, logMessage);
-      if (newLogs.length > 100) {
-        newLogs.removeLast();
-      }
-      _debugLogs.value = newLogs;
-    }
   }
 }

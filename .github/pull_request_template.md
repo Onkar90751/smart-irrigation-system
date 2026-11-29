@@ -1,41 +1,21 @@
 # Pull Request
 
 ## Description
-Please include a summary of the changes and the related issue.
-
-Fixes # (issue)
+Summary of changes and related issue (`Fixes #...`).
 
 ## Type of Change
-- [ ] Bug fix (non-breaking change which fixes an issue)
-- [ ] New feature (non-breaking change which adds functionality)
-- [ ] Breaking change (fix or feature that would cause existing functionality to not work as expected)
+- [ ] Bug fix
+- [ ] New feature
+- [ ] Security improvement
 - [ ] Documentation update
-- [ ] Code refactoring
-- [ ] Performance improvement
+- [ ] Refactoring / tests / CI
 
-## Changes Made
-- 
-- 
-- 
+## Verification Checklist
+- [ ] `dart format --output=none --set-exit-if-changed .` passes
+- [ ] `flutter analyze` passes with zero issues
+- [ ] `flutter test` passes
+- [ ] Verified no credentials, `secrets.h`, `firebase_options.dart`, or `local.properties` are staged
+- [ ] Updated `README.md` / `CHANGELOG.md` if behavior changed
 
-## Testing
-- [ ] I have tested this code locally
-- [ ] I have run `flutter analyze` with no errors
-- [ ] I have run `flutter test` and all tests pass
-- [ ] I have formatted the code with `flutter format`
-- [ ] I have tested on multiple platforms (if applicable)
-
-## Screenshots (if applicable)
-Add screenshots to demonstrate the changes.
-
-## Checklist
-- [ ] My code follows the project's style guidelines
-- [ ] I have performed a self-review of my code
-- [ ] I have commented my code, particularly in hard-to-understand areas
-- [ ] I have made corresponding changes to the documentation
-- [ ] My changes generate no new warnings
-- [ ] I have added tests that prove my fix is effective or that my feature works
-- [ ] New and existing unit tests pass locally with my changes
-
-## Additional Notes
-Any additional information that reviewers should know.
+## Hardware / Simulation Notes
+State whether changes were tested in Demo Mode, unit/widget tests, or on physical ESP32/ESP8266 hardware.

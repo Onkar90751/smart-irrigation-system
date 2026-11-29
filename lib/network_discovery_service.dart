@@ -1,71 +1,98 @@
 import 'dart:async';
-import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 import 'package:network_info_plus/network_info_plus.dart';
 
 class NetworkDevice {
   final String ipAddress;
   final String? macAddress;
   final String? hostname;
+  final String? boardName;
 
   NetworkDevice({
     required this.ipAddress,
     this.macAddress,
     this.hostname,
+    this.boardName,
   });
 }
 
 class NetworkDiscoveryService {
-  static final NetworkDiscoveryService _instance = NetworkDiscoveryService._internal();
+  static final NetworkDiscoveryService _instance =
+      NetworkDiscoveryService._internal();
   factory NetworkDiscoveryService() => _instance;
   NetworkDiscoveryService._internal();
 
   final NetworkInfo _networkInfo = NetworkInfo();
   final List<NetworkDevice> _discoveredDevices = [];
-  final StreamController<List<NetworkDevice>> _devicesController = 
+  final StreamController<List<NetworkDevice>> _devicesController =
       StreamController<List<NetworkDevice>>.broadcast();
 
   Stream<List<NetworkDevice>> get devicesStream => _devicesController.stream;
-  List<NetworkDevice> get discoveredDevices => List.unmodifiable(_discoveredDevices);
+  List<NetworkDevice> get discoveredDevices =>
+      List.unmodifiable(_discoveredDevices);
 
-  Future<void> startDiscovery() async {
+  Future<void> startDiscovery({http.Client? client}) async {
+    if (kIsWeb) {
+      _devicesController.addError(
+        UnsupportedError(
+          'Subnet scanning is unavailable in web browsers. Enter the ESP IP directly.',
+        ),
+      );
+      return;
+    }
+
+    final httpClient = client ?? http.Client();
+    final ownsClient = client == null;
     try {
       final wifiIP = await _networkInfo.getWifiIP();
-      if (wifiIP == null) {
-        throw Exception('Could not get WiFi IP address');
+      if (wifiIP == null || !wifiIP.contains('.')) {
+        throw Exception('Could not determine local Wi-Fi IP address');
       }
 
-      // Simple network scanning by checking common local IP ranges
       final networkPrefix = wifiIP.substring(0, wifiIP.lastIndexOf('.'));
       _discoveredDevices.clear();
-      
-      // Scan the local network (last octet from 1 to 254)
-      for (var i = 1; i <= 254; i++) {
-        final ip = '$networkPrefix.$i';
-        if (await _isESPDevice(ip)) {
-          _discoveredDevices.add(NetworkDevice(ipAddress: ip));
-          _devicesController.add(_discoveredDevices);
+      _devicesController.add(const []);
+
+      // Probe subnet in parallel batches of 24 to avoid multi-minute blocking.
+      const batchSize = 24;
+      for (var start = 1; start <= 254; start += batchSize) {
+        final end = (start + batchSize - 1).clamp(1, 254);
+        final futures = <Future<void>>[];
+        for (var i = start; i <= end; i++) {
+          final ip = '$networkPrefix.$i';
+          futures.add(_probeIp(ip, httpClient));
         }
+        await Future.wait(futures);
       }
     } catch (e) {
       _devicesController.addError(e);
+    } finally {
+      if (ownsClient) {
+        httpClient.close();
+      }
     }
   }
 
-  Future<bool> _isESPDevice(String ip) async {
+  Future<void> _probeIp(String ip, http.Client client) async {
     try {
-      // Try to connect to common ESP web server ports
-      final socket = await Socket.connect(ip, 80, timeout: const Duration(seconds: 1));
-      socket.destroy();
-      return true;
-    } catch (_) {
-      try {
-        final socket = await Socket.connect(ip, 8080, timeout: const Duration(seconds: 1));
-        socket.destroy();
-        return true;
-      } catch (_) {
-        return false;
+      final uri = Uri.parse('http://$ip/status');
+      final response =
+          await client.get(uri).timeout(const Duration(milliseconds: 600));
+      if (response.statusCode == 200 &&
+          response.body.contains('soil_percent')) {
+        _discoveredDevices.add(
+          NetworkDevice(
+            ipAddress: ip,
+            hostname: 'esp-irrigation',
+            boardName: response.body.contains('ESP8266') ? 'ESP8266' : 'ESP32',
+          ),
+        );
+        _devicesController.add(List.unmodifiable(_discoveredDevices));
       }
+    } catch (_) {
+      // Host unreachable or not an irrigation controller.
     }
   }
 
@@ -76,13 +103,13 @@ class NetworkDiscoveryService {
 
 class DeviceSelectionDialog extends StatelessWidget {
   final List<NetworkDevice> devices;
-  final Function(NetworkDevice) onDeviceSelected;
+  final ValueChanged<NetworkDevice> onDeviceSelected;
 
   const DeviceSelectionDialog({
-    Key? key,
+    super.key,
     required this.devices,
     required this.onDeviceSelected,
-  }) : super(key: key);
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -91,15 +118,23 @@ class DeviceSelectionDialog extends StatelessWidget {
       content: SizedBox(
         width: double.maxFinite,
         child: devices.isEmpty
-            ? const Center(child: Text('No devices found'))
+            ? const Padding(
+                padding: EdgeInsets.symmetric(vertical: 16),
+                child: Text('No irrigation controllers found on this subnet.'),
+              )
             : ListView.builder(
                 shrinkWrap: true,
                 itemCount: devices.length,
                 itemBuilder: (context, index) {
                   final device = devices[index];
                   return ListTile(
-                    title: Text('ESP Device: ${device.ipAddress}'),
-                    subtitle: Text('Hostname: ${device.hostname ?? 'Unknown'}'),
+                    leading: const Icon(Icons.memory),
+                    title: Text(
+                      '${device.boardName ?? 'ESP'} (${device.ipAddress})',
+                    ),
+                    subtitle: Text(
+                      'Hostname: ${device.hostname ?? 'Unknown'}',
+                    ),
                     onTap: () {
                       Navigator.of(context).pop();
                       onDeviceSelected(device);

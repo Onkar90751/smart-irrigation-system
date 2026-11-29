@@ -1,44 +1,29 @@
 ---
 name: Bug Report
-about: Create a report to help us improve
+about: Report a bug in the Flutter app, firmware, or documentation
 title: '[BUG] '
 labels: bug
 assignees: ''
 ---
 
 ## Bug Description
-A clear and concise description of what the bug is.
+A clear and concise description of what happened.
 
 ## Steps to Reproduce
-1. Go to '...'
-2. Click on '...'
-3. Scroll down to '...'
-4. See error
+1. Source mode used (`Demo`, `ESP LAN`, or `Firebase`):
+2. Action taken:
+3. Error observed:
 
 ## Expected Behavior
-A clear description of what you expected to happen.
-
-## Actual Behavior
-What actually happened.
-
-## Screenshots
-If applicable, add screenshots to help explain your problem.
+What you expected to happen.
 
 ## Environment
-- **Device**: [e.g. Pixel 6, iPhone 13]
-- **OS**: [e.g. Android 13, iOS 16]
-- **App Version**: [e.g. 1.0.0]
-- **Flutter Version**: [e.g. 3.1.0]
+- **Platform**: [e.g. Web Chrome, Android 14, Windows, ESP32, ESP8266]
+- **App Version**: [e.g. 2.0.0]
+- **Flutter Version**:
+- **Board / Sensors**:
 
-## ESP32 Configuration (if applicable)
-- **Firmware Version**: 
-- **Sensors Used**: 
-- **Network Setup**: 
-
-## Additional Context
-Add any other context about the problem here.
-
-## Logs
+## Logs (Redact any passwords, Wi-Fi credentials, or API tokens!)
 ```
-Paste relevant logs here
+Paste sanitized flutter analyze / Serial Monitor logs here
 ```

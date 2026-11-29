@@ -1,0 +1,74 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "devices": {
+      "$deviceId": {
+        ".read": "auth != null",
+        ".write": "auth != null",
+        "telemetry": {
+          "soil_percent": {
+            ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 100"
+          },
+          "soil_raw": {
+            ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 4095"
+          },
+          "temp": {
+            ".validate": "newData.isNumber() && newData.val() >= -40 && newData.val() <= 85"
+          },
+          "hum": {
+            ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 100"
+          },
+          "pump": {
+            ".validate": "newData.isString() && (newData.val() == 'ON' || newData.val() == 'OFF')"
+          },
+          "updated_at": {
+            ".validate": "newData.isNumber()"
+          }
+        },
+        "control": {
+          "pump": {
+            ".validate": "newData.isString() && (newData.val() == 'ON' || newData.val() == 'OFF')"
+          },
+          "auto_mode": {
+            ".validate": "newData.isBoolean()"
+          },
+          "on_threshold": {
+            ".validate": "newData.isNumber() && newData.val() >= 5 && newData.val() <= 85"
+          },
+          "off_threshold": {
+            ".validate": "newData.isNumber() && newData.val() >= 10 && newData.val() <= 95"
+          },
+          "max_runtime_sec": {
+            ".validate": "newData.isNumber() && newData.val() >= 10 && newData.val() <= 3600"
+          },
+          "requested_by": {
+            ".validate": "newData.isString() && newData.val() == auth.uid"
+          }
+        }
+      }
+    },
+    "idp-b21": {
+      ".read": "auth != null",
+      ".write": "auth != null",
+      "soil_percent": {
+        ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 100"
+      },
+      "soil_raw": {
+        ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 4095"
+      },
+      "temp": {
+        ".validate": "newData.isNumber() && newData.val() >= -40 && newData.val() <= 85"
+      },
+      "hum": {
+        ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 100"
+      },
+      "pump": {
+        ".validate": "newData.isString() && (newData.val() == 'ON' || newData.val() == 'OFF')"
+      },
+      "ip": {
+        ".validate": "newData.isString() && newData.val().length <= 45"
+      }
+    }
+  }
+}
