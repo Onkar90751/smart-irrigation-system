@@ -1,103 +1,60 @@
-# Contributing to IDP - Smart Irrigation Monitoring System
+# Contributing to Smart Irrigation System
 
-Thank you for considering contributing to this project! 🎉
+Thank you for considering contributing to this open-source project!
+
+## Code of Conduct
+
+All contributors and maintainers agree to follow our [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## How to Contribute
 
 ### Reporting Bugs
-
-If you find a bug, please open an issue with:
-- Clear description of the problem
-- Steps to reproduce
-- Expected vs actual behavior
-- Screenshots (if applicable)
-- Device/platform information
+Open an issue using the **Bug Report** template and include:
+- Clear problem description and reproduction steps
+- Platform (`Web`, `Android`, `Windows`, `Linux`, `macOS`, or `ESP32`/`ESP8266`)
+- Source mode (`Demo`, `ESP LAN`, or `Firebase`)
+- Output from `flutter analyze` or Serial Monitor logs (redact any Wi-Fi passwords or API tokens!)
 
 ### Suggesting Features
-
-Feature requests are welcome! Please:
-- Check if the feature already exists or is planned
-- Clearly describe the feature and its benefits
-- Provide use cases
+Use the **Feature Request** template and clearly describe the agricultural, educational, or engineering use case. Please note whether the feature requires additional hardware sensors.
 
 ### Pull Request Process
 
-1. **Fork the repository**
+1. **Fork and clone the repository**
    ```bash
-   git clone https://github.com/yourusername/idp.git
-   cd idp
+   git clone https://github.com/Onkar90751/smart-irrigation-system.git
+   cd smart-irrigation-system
    ```
 
-2. **Create a feature branch**
+2. **Create a descriptive branch**
    ```bash
-   git checkout -b feature/your-feature-name
+   git checkout -b feat/your-feature-name
    ```
 
-3. **Make your changes**
-   - Follow the existing code style
-   - Add tests if applicable
-   - Update documentation
+3. **Develop safely**
+   - Never commit `secrets.h`, `lib/firebase_options.dart`, `google-services.json`, `GoogleService-Info.plist`, or API keys.
+   - Follow [Effective Dart](https://dart.dev/guides/language/effective-dart) and keep logic modular and unit-tested.
+   - Preserve existing GPIO assignments unless a verified compatibility issue requires a documented change.
 
-4. **Test your changes**
+4. **Run all local checks**
    ```bash
+   flutter pub get
+   dart format --output=none --set-exit-if-changed .
    flutter analyze
    flutter test
-   flutter format .
+   flutter build web
    ```
 
-5. **Commit with clear messages**
-   ```bash
-   git commit -m "feat: add new sensor integration"
-   ```
+5. **Commit with conventional messages**
+   - `feat:` New feature
+   - `fix:` Bug fix
+   - `docs:` Documentation update
+   - `refactor:` Code refactoring
+   - `test:` Test additions/updates
+   - `chore:` Maintenance / CI updates
 
-   Use conventional commits:
-   - `feat:` - New feature
-   - `fix:` - Bug fix
-   - `docs:` - Documentation changes
-   - `style:` - Code style changes
-   - `refactor:` - Code refactoring
-   - `test:` - Adding tests
-   - `chore:` - Maintenance tasks
+6. **Push and open a Pull Request** against `main`.
 
-6. **Push to your fork**
-   ```bash
-   git push origin feature/your-feature-name
-   ```
+## Security Disclosures
 
-7. **Open a Pull Request**
-   - Provide a clear description
-   - Reference any related issues
-   - Wait for review
-
-## Code Style Guidelines
-
-### Dart/Flutter
-- Follow [Effective Dart](https://dart.dev/guides/language/effective-dart)
-- Use `flutter format` before committing
-- Run `flutter analyze` to check for issues
-- Use meaningful variable and function names
-- Add comments for complex logic
-
-### Commit Messages
-- Use present tense ("Add feature" not "Added feature")
-- Keep first line under 50 characters
-- Add detailed description if needed
-
-## Development Setup
-
-1. Install Flutter SDK >=3.1.0
-2. Install dependencies: `flutter pub get`
-3. Configure Firebase (see README.md)
-4. Run the app: `flutter run`
-
-## Testing
-
-- Write tests for new features
-- Ensure all tests pass before submitting PR
-- Aim for good test coverage
-
-## Questions?
-
-Feel free to open an issue for any questions or clarifications.
-
-Thank you for contributing! 🙏
+Please report vulnerabilities privately as described in [SECURITY.md](SECURITY.md) rather than opening a public issue.

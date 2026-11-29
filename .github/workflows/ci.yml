@@ -1,0 +1,100 @@
+name: CI
+
+on:
+  push:
+    branches: [main, 'feat/**']
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  flutter:
+    name: Flutter Format, Analyze, Test & Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Verify formatting
+        run: dart format --output=none --set-exit-if-changed .
+
+      - name: Static analysis
+        run: flutter analyze
+
+      - name: Run automated tests
+        run: flutter test
+
+      - name: Build Web release
+        run: flutter build web
+
+      - name: Build Android debug APK
+        run: flutter build apk --debug
+
+  esp32-firmware:
+    name: ESP32 & ESP8266 Firmware Compile
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Arduino CLI
+        uses: arduino/setup-arduino-cli@v2
+
+      - name: Configure board cores and libraries
+        run: |
+          mkdir -p /tmp/sketch/esp32_irrigation_system
+          cp esp32_irrigation_system.ino /tmp/sketch/esp32_irrigation_system/esp32_irrigation_system.ino
+          arduino-cli config init --overwrite
+          arduino-cli config add board_manager.additional_urls \
+            https://espressif.github.io/arduino-esp32/package_esp32_index.json \
+            https://arduino.esp8266.com/stable/package_esp8266com_index.json
+          arduino-cli core update-index
+          arduino-cli core install esp32:esp32
+          arduino-cli core install esp8266:esp8266
+          arduino-cli lib install "DHT sensor library" "Adafruit Unified Sensor"
+
+      - name: Compile for ESP32
+        run: arduino-cli compile --fqbn esp32:esp32:esp32 /tmp/sketch/esp32_irrigation_system
+
+      - name: Compile for ESP8266 (NodeMCU v2)
+        run: arduino-cli compile --fqbn esp8266:esp8266:nodemcuv2 /tmp/sketch/esp32_irrigation_system
+
+  security-scan:
+    name: Secret & Dependency Security Scan
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Dependency Review (Pull Requests)
+        if: github.event_name == 'pull_request'
+        uses: actions/dependency-review-action@v4
+        continue-on-error: true
+
+      - name: Scan repository for high-risk secret patterns
+        run: |
+          set -e
+          if git grep -nE '(AIza[0-9A-Za-z_-]{35}|ghp_[0-9A-Za-z]{36}|-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----)' -- . ':!.github/workflows/ci.yml'; then
+            echo "ERROR: Potential credential pattern detected!"
+            exit 1
+          fi
+          echo "No high-risk credential patterns found in tracked files."
