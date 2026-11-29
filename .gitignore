@@ -47,6 +47,10 @@ app.*.map.json
 *.pem
 google-services.json
 GoogleService-Info.plist
+secrets.h
+android/local.properties
+**/local.properties
+.idea/workspace.xml
 
 # Firebase
 firebase_options.dart
