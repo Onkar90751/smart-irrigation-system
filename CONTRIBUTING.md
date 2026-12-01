@@ -22,7 +22,7 @@ Use the **Feature Request** template and clearly describe the agricultural, educ
 
 1. **Fork and clone the repository**
    ```bash
-   git clone https://github.com/Onkar90751/smart-irrigation-system.git
+   git clone https://github.com/laxmanbirajdar/smart-irrigation-system.git
    cd smart-irrigation-system
    ```
 

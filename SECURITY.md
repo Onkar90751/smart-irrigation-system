@@ -12,8 +12,8 @@
 Please **do not** report security vulnerabilities through public GitHub issues.
 
 Instead, report security issues privately using one of the following methods:
-1. **GitHub Private Vulnerability Reporting** (Security tab -> *Report a vulnerability* on `Onkar90751/smart-irrigation-system`).
-2. Direct private contact with the repository maintainer (`@Onkar90751`).
+1. **GitHub Private Vulnerability Reporting** (Security tab -> *Report a vulnerability* on `laxmanbirajdar/smart-irrigation-system`).
+2. Direct private contact with the repository maintainers (`@laxmanbirajdar` / `@Onkar90751`).
 
 Please include:
 - A clear description of the vulnerability and affected component (Flutter app, ESP32/ESP8266 firmware, or Firebase rules).

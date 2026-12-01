@@ -117,7 +117,7 @@ Built for **students, agricultural technology developers, researchers, and small
 
 1. **Clone the repository**
    ```bash
-   git clone https://github.com/Onkar90751/smart-irrigation-system.git
+   git clone https://github.com/laxmanbirajdar/smart-irrigation-system.git
    cd smart-irrigation-system
    ```
 
@@ -220,8 +220,8 @@ All automated tests under [`test/`](test/) use mocked HTTP clients and in-memory
 Contributions are welcome! Please read [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) before opening a Pull Request.
 
 ### Original Contributors
+- **@laxmanbirajdar** — Repository maintainer and initial Flutter IDP project setup.
 - **@Onkar90751** (`BOSS9075`) — Core Flutter irrigation dashboard, ESP firmware, Firebase integration, and V2.0 architecture.
-- **@laxmanbirajdar** — Initial Flutter IDP project setup.
 
 ---
 

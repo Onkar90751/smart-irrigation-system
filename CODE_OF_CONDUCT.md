@@ -52,7 +52,7 @@ an individual is officially representing the community in public spaces.
 
 Instances of abusive, harassing, or otherwise unacceptable behavior may be
 reported to the project maintainers by opening a private contact or reaching out
-to `@Onkar90751` via GitHub. All complaints will be reviewed and investigated
+to `@laxmanbirajdar` or `@Onkar90751` via GitHub. All complaints will be reviewed and investigated
 promptly and fairly.
 
 ## Attribution

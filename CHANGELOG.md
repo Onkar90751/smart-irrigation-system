@@ -34,5 +34,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Initial Flutter irrigation monitoring dashboard with Firebase Realtime Database integration, `fl_chart` visualizations, dark mode, network discovery utility, and ESP8266 firmware sketch.
 
-[2.0.0]: https://github.com/Onkar90751/smart-irrigation-system/compare/v1.0.0...v2.0.0
-[1.0.0]: https://github.com/Onkar90751/smart-irrigation-system/releases/tag/v1.0.0
+[2.0.0]: https://github.com/laxmanbirajdar/smart-irrigation-system/compare/v1.0.0...v2.0.0
+[1.0.0]: https://github.com/laxmanbirajdar/smart-irrigation-system/releases/tag/v1.0.0
